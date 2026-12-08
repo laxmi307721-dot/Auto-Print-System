@@ -133,6 +133,7 @@
         .document-previews[hidden], .preview-card[hidden] { display: none; }
         .preview-card { width: 150px; min-height: 120px; display: grid; align-content: center; justify-items: center; gap: 9px; padding: 10px; border: 1px solid var(--line); border-radius: 7px; color: #344c42; background: #fff; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
         .preview-card:hover { border-color: var(--green); background: #f5f9f6; }
+        .preview-card[aria-pressed="true"] { border-color: var(--green); color: #fff; background: var(--green); }
         .preview-card img { display: block; max-width: 100%; max-height: 88px; object-fit: contain; }
         .batch-file-previews { grid-column: 1 / -1; max-height: 330px; display: grid; gap: 9px; overflow-y: auto; overscroll-behavior: contain; padding: 2px 5px 2px 2px; }
         .batch-file-previews[hidden] { display: none; }
@@ -203,6 +204,9 @@
         .batch-preview-frame { display: block; width: 100%; height: min(68vh, 760px); border: 1px solid var(--line); border-radius: 6px; background: #edf1ee; }
         .batch-preview-frame[hidden] { display: none; }
         .aadhaar-preview-paper { position: relative; width: min(100%, 360px); aspect-ratio: 210 / 297; overflow: hidden; margin: 0 auto; border: 1px solid #cbd5cd; background: #fff; box-shadow: 0 8px 24px rgba(25, 53, 45, .14); }
+        .a4-orientation-control { display: flex; justify-content: center; gap: 8px; margin: 0 0 14px; }
+        .a4-orientation-control[hidden] { display: none; }
+        .fine-rotation-control { grid-column: 1 / -1; }
         .aadhaar-preview-pair { position: absolute; top: calc(50% + var(--preview-offset-y, 0%)); left: calc(50% + var(--preview-offset-x, 0%)); display: flex; width: 82.87%; gap: 1.35%; transform: translate(-50%, -50%); }
         .aadhaar-preview-pair img { display: block; width: calc(50% - .675%); aspect-ratio: 85.6 / 54; object-fit: cover; border: 1px solid #e1e6e2; border-radius: 2px; background: #fff; }
         .aadhaar-preview-pair.single-card { width: 40.6%; }
@@ -232,7 +236,7 @@
         .editor-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
         .editor-tabs[hidden] { display: none; }
         .editor-tab { min-height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 5px; color: #52665d; background: #fff; font-size: 13px; font-weight: 700; cursor: pointer; }
-        .editor-tab[aria-selected="true"] { border-color: var(--green); color: #fff; background: var(--green); }
+        .editor-tab[aria-selected="true"], .editor-tab[aria-pressed="true"] { border-color: var(--green); color: #fff; background: var(--green); }
         .editor-stage { min-height: 180px; max-height: 48vh; display: grid; place-items: center; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: #edf1ee; }
         .crop-image-wrap { position: relative; display: inline-block; max-width: 100%; max-height: 44vh; line-height: 0; touch-action: none; }
         .crop-image-wrap[hidden] { display: none; }
@@ -352,6 +356,8 @@
                 <input type="hidden" id="a4-layout-y" name="a4_layout_y" value="0">
                 <input type="hidden" id="a4-layout-width" name="a4_layout_width" value="0">
                 <input type="hidden" id="a4-layout-height" name="a4_layout_height" value="0">
+                <input type="hidden" id="paper-orientation" name="paper_orientation" value="portrait">
+                <input type="hidden" id="auto-straighten" name="auto_straighten" value="">
                 <input type="hidden" id="batch-adjustments" name="batch_adjustments" value="">
                 <section class="form-section" aria-labelledby="file-heading">
                     <div class="section-heading">
@@ -373,6 +379,10 @@
                             <img id="preview-image" alt="Front document preview">
                             <span class="preview-file-icon" id="front-file-icon" hidden>PDF</span>
                             <span id="front-preview-label">Document · click to crop / rotate / light</span>
+                        </button>
+                        <button class="preview-card" id="auto-straighten-button" type="button" aria-pressed="false" hidden>
+                            <span class="preview-file-icon">AUTO</span>
+                            <span id="auto-straighten-label">Auto straighten (local)</span>
                         </button>
                         <button class="preview-card" id="edit-back-button" type="button" hidden>
                             <img id="back-preview-image" alt="Aadhaar back-side preview">
@@ -436,7 +446,7 @@
                             </div>
                             <div class="field">
                                 <span class="field-label">Crop &amp; lighting</span>
-                                <span class="copy-note">Preview par click karke edit karein</span>
+                                <span class="copy-note">Crop/rotate preview mein karein; optional Auto straighten button alag hai</span>
                             </div>
                         </div>
                         <label class="check-row" for="aadhaar-pair">
@@ -540,6 +550,12 @@
                                     <option value="270">270° clockwise</option>
                                 </select>
                             </div>
+                            <div class="field fine-rotation-control">
+                                <label class="range-label" for="front-fine-rotation">Fine rotate <span id="front-fine-rotation-value">0.0°</span></label>
+                                <div class="range-control">
+                                    <input id="front-fine-rotation" name="front_fine_rotation" type="range" min="-10" max="10" step="0.1" value="0">
+                                </div>
+                            </div>
                             <label class="check-row" for="front-perspective">
                                 <input id="front-perspective" name="front_perspective_enabled" type="checkbox">
                                 <span>Perspective correction (4 corners)</span>
@@ -587,6 +603,12 @@
                                     <option value="270">270° clockwise</option>
                                 </select>
                             </div>
+                            <div class="field fine-rotation-control">
+                                <label class="range-label" for="back-fine-rotation">Fine rotate <span id="back-fine-rotation-value">0.0°</span></label>
+                                <div class="range-control">
+                                    <input id="back-fine-rotation" name="back_fine_rotation" type="range" min="-10" max="10" step="0.1" value="0">
+                                </div>
+                            </div>
                             <label class="check-row" for="back-perspective">
                                 <input id="back-perspective" name="back_perspective_enabled" type="checkbox">
                                 <span>Perspective correction (4 corners)</span>
@@ -618,6 +640,10 @@
                     <div class="editor-header">
                         <div><p class="eyebrow">PRINT PREVIEW</p><h2 id="aadhaar-preview-title">Card layout on A4</h2></div>
                         <button class="editor-close" id="aadhaar-preview-close" type="button" aria-label="Close A4 preview">×</button>
+                    </div>
+                    <div class="a4-orientation-control" id="a4-orientation-control" hidden aria-label="A4 page orientation">
+                        <button class="editor-tab" type="button" data-orientation="portrait" aria-pressed="true">Portrait</button>
+                        <button class="editor-tab" type="button" data-orientation="landscape" aria-pressed="false">Landscape</button>
                     </div>
                     <div class="aadhaar-preview-paper" id="aadhaar-preview-paper">
                         <div class="aadhaar-preview-pair" id="aadhaar-preview-pair">
@@ -711,6 +737,7 @@
         const documentPreviewTimers = { front: null, back: null };
         const selectedFiles = { front: null, back: null };
         const selectedPdfPages = { front: 0, back: 0 };
+        const selectedPageAspects = { front: null, back: null };
         const batchFilePreviewUrls = [];
         const batchProcessedPreviewUrls = [];
         const batchPreviewRefreshRequests = [];
@@ -727,8 +754,8 @@
             front: { tl: [0, 0], tr: [1, 0], br: [1, 1], bl: [0, 1] },
             back: { tl: [0, 0], tr: [1, 0], br: [1, 1], bl: [0, 1] },
         };
-        const a4WidthPoints = 595.28;
-        const a4HeightPoints = 841.89;
+        let a4WidthPoints = 595.28;
+        let a4HeightPoints = 841.89;
         const aadhaarCardWidthPoints = 85.6 * 72 / 25.4;
         const aadhaarCardHeightPoints = 54 * 72 / 25.4;
         const editor = document.getElementById('document-editor');
@@ -760,8 +787,40 @@
             return fileInput.files.length <= 1 && !!selectedFiles.front && isImageFile(selectedFiles.front) && !isCardA4Mode();
         }
 
+        function isDocumentA4Mode() {
+            return fileInput.files.length <= 1 && !!selectedFiles.front
+                && (isImageFile(selectedFiles.front) || isPdf(selectedFiles.front))
+                && !isCardA4Mode();
+        }
+
         function isDraggableA4Mode() {
-            return isImageA4Mode() || isCardA4Mode();
+            return isDocumentA4Mode() || isCardA4Mode();
+        }
+
+        function updateAutoStraightenButton() {
+            const button = document.getElementById('auto-straighten-button');
+            const enabled = document.getElementById('auto-straighten').value === 'on';
+            button.hidden = !selectedFiles.front || !isPdf(selectedFiles.front) || fileInput.files.length > 1;
+            button.setAttribute('aria-pressed', String(enabled));
+            document.getElementById('auto-straighten-label').textContent = enabled
+                ? 'Auto straighten ON · click to undo'
+                : 'Auto straighten (local)';
+        }
+
+        function setA4Orientation(orientation, updateLayout = true) {
+            const landscape = orientation === 'landscape';
+            a4WidthPoints = landscape ? 841.89 : 595.28;
+            a4HeightPoints = landscape ? 595.28 : 841.89;
+            document.getElementById('paper-orientation').value = orientation;
+            previewPaper.style.aspectRatio = landscape ? '297 / 210' : '210 / 297';
+            document.querySelectorAll('[data-orientation]').forEach((button) => {
+                button.setAttribute('aria-pressed', String(button.dataset.orientation === orientation));
+            });
+            updateSummary();
+            if (updateLayout && isDraggableA4Mode()) {
+                imageA4Layout = null;
+                updatePreviewGrid();
+            }
         }
 
         function updateImageA4Layout() {
@@ -816,7 +875,7 @@
             const height = width * a4WidthPoints / a4HeightPoints / aspect;
             const horizontal = Number(document.getElementById('aadhaar-horizontal-position').value || 0);
             const vertical = Number(document.getElementById('aadhaar-position').value || 0);
-            const mode = imageMode ? 'image' : pairMode ? 'pair' : 'single-card';
+            const mode = imageMode ? (isPdf(file) ? 'pdf' : 'image') : pairMode ? 'pair' : 'single-card';
             imageA4Layout = {
                 file,
                 mode,
@@ -829,15 +888,18 @@
         }
 
         async function refreshA4ImagePreview(resetLayout = false) {
-            if (!isImageA4Mode()) return;
+            if (!isDocumentA4Mode()) return;
             const file = selectedFiles.front;
             const requestId = ++a4PreviewRequest;
             const previewData = new FormData();
             previewData.append('file', file);
+            previewData.append('page', selectedPdfPages.front);
             previewData.append('crop_mode', document.getElementById('crop-mode').value);
             previewData.append('lighting_mode', document.getElementById('lighting-mode').value);
             previewData.append('brightness', document.getElementById('brightness').value);
             previewData.append('front_rotation', document.getElementById('front-rotation').value);
+            previewData.append('front_fine_rotation', document.getElementById('front-fine-rotation').value);
+            previewData.append('auto_straighten', document.getElementById('auto-straighten').value);
             margins.forEach((edge) => {
                 previewData.append(`front_crop_${edge}`, document.getElementById(`front-crop-${edge}`).value);
             });
@@ -875,6 +937,10 @@
                 const aspect = image.naturalWidth / image.naturalHeight;
                 if (resetLayout || !imageA4Layout || imageA4Layout.file !== file) {
                     imageA4Layout = null;
+                    if (isPdf(file)) {
+                        const pageAspect = selectedPageAspects.front || aspect;
+                        setA4Orientation(pageAspect > 1 ? 'landscape' : 'portrait', false);
+                    }
                     initializeA4Layout(file, true, false);
                 } else {
                     imageA4Layout.aspect = aspect;
@@ -899,10 +965,10 @@
 
         function scheduleA4ImagePreviewRefresh(side = activeSide) {
             scheduleDocumentPreviewRefresh(side);
-            if (!isImageA4Mode() && !isCardA4Mode()) return;
+            if (!isDocumentA4Mode() && !isCardA4Mode()) return;
             clearTimeout(a4PreviewRefreshTimer);
             a4PreviewRefreshTimer = setTimeout(() => {
-                if (isImageA4Mode()) {
+                if (isDocumentA4Mode()) {
                     refreshA4ImagePreview();
                 } else {
                     refreshA4CardPreview(side);
@@ -923,6 +989,8 @@
             previewData.append(`${side}_lighting_mode`, document.getElementById(side === 'front' ? 'lighting-mode' : 'back-lighting-mode').value);
             previewData.append(`${side}_brightness`, document.getElementById(side === 'front' ? 'brightness' : 'back-brightness').value);
             previewData.append(`${side}_rotation`, document.getElementById(`${side}-rotation`).value);
+            previewData.append(`${side}_fine_rotation`, document.getElementById(`${side}-fine-rotation`).value);
+            previewData.append(`${side}_auto_straighten`, document.getElementById('auto-straighten').value);
             margins.forEach((edge) => {
                 previewData.append(`${side}_crop_${edge}`, document.getElementById(`${side}-crop-${edge}`).value);
             });
@@ -1019,6 +1087,8 @@
             previewData.append(`${side}_lighting_mode`, document.getElementById(elements.lighting).value);
             previewData.append(`${side}_brightness`, document.getElementById(elements.brightness).value);
             previewData.append(`${side}_rotation`, document.getElementById(`${side}-rotation`).value);
+            previewData.append(`${side}_fine_rotation`, document.getElementById(`${side}-fine-rotation`).value);
+            previewData.append(`${side}_auto_straighten`, document.getElementById('auto-straighten').value);
             margins.forEach((edge) => {
                 previewData.append(`${side}_crop_${edge}`, document.getElementById(`${side}-crop-${edge}`).value);
             });
@@ -1086,6 +1156,7 @@
                 if (a4LayoutPreviewUrl) URL.revokeObjectURL(a4LayoutPreviewUrl);
                 a4LayoutPreviewUrl = null;
                 imageA4Layout = null;
+                document.getElementById('auto-straighten').value = '';
             }
             a4CardPreviewRequests[side] += 1;
             documentPreviewRequests[side] += 1;
@@ -1095,6 +1166,7 @@
             releasePreviewUrl(side);
             selectedFiles[side] = file || null;
             selectedPdfPages[side] = pdfPage;
+            selectedPageAspects[side] = null;
             const button = document.getElementById(`edit-${side}-button`);
             const image = document.getElementById(side === 'front' ? 'preview-image' : 'back-preview-image');
             const icon = document.getElementById(`${side}-file-icon`);
@@ -1119,6 +1191,9 @@
                 try {
                     const response = await fetch('/document-preview', { method: 'POST', body: previewData });
                     if (!response.ok) throw new Error('PDF page preview nahi ban saki. PDF page count check karein.');
+                    const pageWidth = Number(response.headers.get('X-Document-Width'));
+                    const pageHeight = Number(response.headers.get('X-Document-Height'));
+                    if (pageWidth > 0 && pageHeight > 0) selectedPageAspects[side] = pageWidth / pageHeight;
                     previewUrls[side] = URL.createObjectURL(await response.blob());
                 } catch (error) {
                     button.hidden = true;
@@ -1133,6 +1208,10 @@
                     errorMessage.textContent = error.message;
                     errorMessage.hidden = false;
                     return;
+                }
+                selectedPageAspects[side] = image.naturalWidth / image.naturalHeight;
+                if (side === 'front' && isPdf(file)) {
+                    setA4Orientation(selectedPageAspects[side] > 1 ? 'landscape' : 'portrait', false);
                 }
                 image.hidden = false;
                 icon.hidden = true;
@@ -1171,9 +1250,11 @@
             const pairMode = aadhaarPair.checked;
             const cardMode = isCardA4Mode();
             const imageMode = isImageA4Mode();
+            const documentMode = isDocumentA4Mode();
             const paperSize = document.getElementById('paper-size');
-            if (cardMode || imageMode) paperSize.value = 'A4';
-            paperSize.disabled = cardMode || imageMode;
+            updateAutoStraightenButton();
+            if (cardMode || documentMode) paperSize.value = 'A4';
+            paperSize.disabled = cardMode || documentMode;
             document.getElementById('document-previews').hidden = !selectedFiles.front;
             document.getElementById('edit-front-button').hidden = !selectedFiles.front || fileInput.files.length > 1
                 && !(aadhaarPair.checked && separateImagesBack.checked);
@@ -1181,22 +1262,29 @@
             document.getElementById('aadhaar-position-control').hidden = !cardMode;
             document.getElementById('aadhaar-horizontal-control').hidden = !cardMode;
             document.getElementById('image-a4-enabled').value = imageMode ? 'on' : '';
-            document.getElementById('a4-custom-layout').value = cardMode || imageMode ? 'on' : '';
+            document.getElementById('a4-custom-layout').value = cardMode || documentMode ? 'on' : '';
+            document.getElementById('a4-orientation-control').hidden = !(documentMode || cardMode);
             positionValue.textContent = `${(verticalOffset * 25.4 / 72).toFixed(1)} mm`;
             horizontalValue.textContent = `${(horizontalOffset * 25.4 / 72).toFixed(1)} mm`;
-            const shouldShowCombined = selectedFiles.front && (imageMode || (cardMode && (!pairMode || selectedFiles.back || isPdf(selectedFiles.front))));
+            const shouldShowCombined = selectedFiles.front && (documentMode || (cardMode && (!pairMode || selectedFiles.back || isPdf(selectedFiles.front))));
             combinedPreview.hidden = !shouldShowCombined;
             if (shouldShowCombined) {
                 frontPreview.src = processedPreviewUrls.front || previewUrls.front || '';
+                frontPreview.alt = documentMode
+                    ? `${isPdf(selectedFiles.front) ? 'PDF page' : 'Image'} preview`
+                    : 'Aadhaar front preview';
                 backPreview.src = processedPreviewUrls.back || processedPreviewUrls.front || previewUrls.back || previewUrls.front || '';
-                const previewOffsetY = verticalOffset / 841.89 * 100;
-                const previewOffsetX = horizontalOffset / 595.28 * 100;
+                const previewOffsetY = verticalOffset / a4HeightPoints * 100;
+                const previewOffsetX = horizontalOffset / a4WidthPoints * 100;
                 combinedCards.style.transform = `translate(${previewOffsetX}%, ${previewOffsetY}%)`;
-                const a4FrontSource = imageMode && a4LayoutPreviewUrl
+                const a4FrontSource = documentMode && a4LayoutPreviewUrl
                     ? a4LayoutPreviewUrl
                     : cardMode && a4CardPreviewUrls.front
                         ? a4CardPreviewUrls.front
                         : previewUrls.front || '';
+                document.getElementById('a4-front-preview').alt = documentMode
+                    ? `${isPdf(selectedFiles.front) ? 'PDF page' : 'Image'} in A4 print layout`
+                    : 'Card in A4 print layout';
                 if (document.getElementById('a4-front-preview').src !== a4FrontSource) {
                     document.getElementById('a4-front-preview').src = a4FrontSource;
                 }
@@ -1205,14 +1293,14 @@
                     : previewUrls.back || previewUrls.front || '';
                 document.getElementById('a4-back-preview').src = backSource;
                 document.getElementById('a4-back-preview').hidden = !pairMode;
-                previewPair.classList.toggle('single-card', !pairMode && (cardMode || imageMode));
-                previewPair.classList.toggle('draggable-a4-mode', cardMode || imageMode);
+                previewPair.classList.toggle('single-card', !pairMode && (cardMode || documentMode));
+                previewPair.classList.toggle('draggable-a4-mode', cardMode || documentMode);
                 combinedCards.classList.toggle('single-card', !pairMode);
-                document.querySelectorAll('.image-resize-handle').forEach((handle) => { handle.hidden = !(imageMode || cardMode); });
-                if (cardMode || imageMode) {
-                    const layoutMode = imageMode ? 'image' : pairMode ? 'pair' : 'single-card';
+                document.querySelectorAll('.image-resize-handle').forEach((handle) => { handle.hidden = !(documentMode || cardMode); });
+                if (cardMode || documentMode) {
+                    const layoutMode = documentMode ? (isPdf(selectedFiles.front) ? 'pdf' : 'image') : pairMode ? 'pair' : 'single-card';
                     if (!imageA4Layout || imageA4Layout.file !== selectedFiles.front || imageA4Layout.mode !== layoutMode) {
-                        initializeA4Layout(selectedFiles.front, imageMode, pairMode);
+                        initializeA4Layout(selectedFiles.front, documentMode, pairMode);
                     }
                     updateImageA4Layout();
                 } else {
@@ -1220,14 +1308,14 @@
                 }
                 document.getElementById('aadhaar-preview-title').textContent = pairMode
                     ? 'Aadhaar front + back on A4'
-                    : imageMode ? 'Image on A4' : 'One-side ID card on A4';
+                    : documentMode ? (isPdf(selectedFiles.front) ? 'PDF pages on A4' : 'Image on A4') : 'One-side ID card on A4';
                 document.querySelector('.aadhaar-preview-note').textContent = pairMode
                     ? 'A4 par Aadhaar pair ko upar/niche aur baayein/daayein set karein.'
                     : 'A4 preview mein kheench kar jagah badlein; kone ke handle se size badlein.';
-                combinedPreview.setAttribute('aria-label', pairMode ? 'Open Aadhaar pair A4 print preview' : imageMode ? 'Open image A4 print preview' : 'Open single-side ID card A4 print preview');
+                combinedPreview.setAttribute('aria-label', pairMode ? 'Open Aadhaar pair A4 print preview' : documentMode ? `Open ${isPdf(selectedFiles.front) ? 'PDF' : 'image'} A4 placement preview` : 'Open single-side ID card A4 print preview');
                 document.getElementById('aadhaar-preview-label').textContent = pairMode
                     ? 'Aadhaar · click to view A4 print preview'
-                    : imageMode ? 'Image · click to view A4 print preview' : 'ID card · click to view A4 print preview';
+                    : documentMode ? `${isPdf(selectedFiles.front) ? 'PDF' : 'Image'} · click to arrange on A4` : 'ID card · click to view A4 print preview';
                 previewPair.style.setProperty('--preview-offset-x', `${previewOffsetX}%`);
                 previewPair.style.setProperty('--preview-offset-y', `${previewOffsetY}%`);
                 if (cardMode && imageA4Layout) {
@@ -1236,7 +1324,7 @@
                     imageA4Layout.y = Math.max(0, Math.min(1 - layoutHeight, (1 - layoutHeight) / 2 + verticalOffset / a4HeightPoints));
                     updateImageA4Layout();
                 }
-                if (!imageMode) updateAadhaarPreviewAppearance('front');
+                if (!documentMode) updateAadhaarPreviewAppearance('front');
                 if (pairMode) updateAadhaarPreviewAppearance('back');
             }
         }
@@ -1320,7 +1408,8 @@
             const cropValues = margins.map((edge) => document.getElementById(`${side}-crop-${edge}`).value);
             const brightness = document.getElementById(elements.brightness).value;
             const rotation = document.getElementById(`${side}-rotation`).value;
-            return { cropMode, lightingMode, cropValues, brightness, rotation };
+            const fineRotation = document.getElementById(`${side}-fine-rotation`).value;
+            return { cropMode, lightingMode, cropValues, brightness, rotation, fineRotation };
         }
 
         function updatePreviewAppearance(side) {
@@ -1338,12 +1427,13 @@
             if (activeSide === side) {
                 editorImage.style.filter = filter;
                 editorImage.style.clipPath = clip;
-                editorImage.style.transform = `rotate(${settings.rotation}deg)`;
+                editorImage.style.transform = `rotate(${Number(settings.rotation) + Number(settings.fineRotation)}deg)`;
             }
             if (isCardA4Mode() && (side === 'front' || aadhaarPair.checked)) updateAadhaarPreviewAppearance(side);
             if (activeSide === side) updateCropSelection();
             const brightnessValueId = side === 'front' ? 'brightness-value' : 'back-brightness-value';
             document.getElementById(brightnessValueId).textContent = `${settings.brightness}%`;
+            document.getElementById(`${side}-fine-rotation-value`).textContent = `${Number(settings.fineRotation).toFixed(1)}°`;
             margins.forEach((edge, index) => {
                 document.getElementById(`${side}-crop-${edge}-value`).textContent = `${settings.cropValues[index]}%`;
             });
@@ -1535,6 +1625,7 @@
             document.getElementById('lighting-mode').value = settings.lightingMode;
             document.getElementById('brightness').value = settings.brightness;
             document.getElementById('front-rotation').value = settings.rotation;
+            document.getElementById('front-fine-rotation').value = settings.fineRotation;
             margins.forEach((edge, index) => {
                 document.getElementById(`front-crop-${edge}`).value = settings.cropValues[index];
             });
@@ -1560,6 +1651,7 @@
                 cropValues: [...settings.cropValues],
                 brightness: settings.brightness,
                 rotation: settings.rotation,
+                fineRotation: settings.fineRotation,
             };
             const adjustmentLabel = document.querySelector(`[data-batch-adjustment="${index}"]`);
             if (adjustmentLabel) adjustmentLabel.textContent = formatBatchSettings(batchSettings[index]);
@@ -1674,6 +1766,8 @@
                 for (const id of [
                     'image-a4-enabled', 'a4-custom-layout',
                 ]) document.getElementById(id).value = '';
+                document.getElementById('auto-straighten').value = '';
+                updateAutoStraightenButton();
                 for (const id of [
                     'image-a4-x', 'image-a4-y', 'image-a4-width', 'image-a4-height',
                     'a4-layout-x', 'a4-layout-y', 'a4-layout-width', 'a4-layout-height',
@@ -1710,6 +1804,7 @@
                     cropValues: [...defaults.cropValues],
                     brightness: defaults.brightness,
                     rotation: defaults.rotation,
+                    fineRotation: defaults.fineRotation,
                 }));
                 batchSettingsFiles = [...files];
                 updateBatchAdjustmentForm();
@@ -1790,13 +1885,15 @@
                 lighting_mode: settings.lightingMode,
                 brightness: settings.brightness,
                 rotation: settings.rotation,
+                fine_rotation: settings.fineRotation,
                 margins: settings.cropValues,
             };
         }
 
         function formatBatchSettings(settings) {
             const rotation = Number(settings.rotation);
-            return `${settings.cropMode} crop · ${settings.lightingMode} light · ${rotation}°`;
+            const fineRotation = Number(settings.fineRotation);
+            return `${settings.cropMode} crop · ${settings.lightingMode} light · ${(rotation + fineRotation).toFixed(1)}°`;
         }
 
         function updateBatchAdjustmentForm() {
@@ -1818,6 +1915,7 @@
             previewData.append('front_lighting_mode', settings.lightingMode);
             previewData.append('front_brightness', settings.brightness);
             previewData.append('front_rotation', settings.rotation);
+            previewData.append('front_fine_rotation', settings.fineRotation);
             margins.forEach((edge, edgeIndex) => {
                 previewData.append(`front_crop_${edge}`, settings.cropValues[edgeIndex]);
             });
@@ -1882,6 +1980,7 @@
             previewData.append('lighting_mode', document.getElementById('lighting-mode').value);
             previewData.append('brightness', document.getElementById('brightness').value);
             previewData.append('front_rotation', document.getElementById('front-rotation').value);
+            previewData.append('front_fine_rotation', document.getElementById('front-fine-rotation').value);
             previewData.append('print_type', document.querySelector('input[name="print_type"]:checked').value);
             previewData.append('batch_adjustments', JSON.stringify(
                 batchSettings.map(getBatchSettingsPayload),
@@ -1979,17 +2078,20 @@
                 `₹10 × ${selectedFileCount} ${selectedFileCount === 1 ? 'page/file' : 'pages/files'} × ${selectedCopies} ${selectedCopies === 1 ? 'copy' : 'copies'}`;
             document.getElementById('summary-colour').textContent = document.querySelector('input[name="print_type"]:checked').value === 'Color' ? 'Colour' : 'Black & white';
             document.getElementById('summary-payment').textContent = document.querySelector('input[name="payment_mode"]:checked').value === 'upi' ? 'UPI' : 'Cash at counter';
-            document.getElementById('summary-paper').textContent = document.getElementById('paper-size').value;
+            document.getElementById('summary-paper').textContent = isDraggableA4Mode()
+                ? `A4 · ${document.getElementById('paper-orientation').value}`
+                : document.getElementById('paper-size').value;
             const front = readSideSettings('front');
             const back = readSideSettings('back');
             document.getElementById('summary-adjustments').textContent = aadhaarPair.checked
                 ? `Front ${front.cropMode}/${front.lightingMode}/${front.rotation}° · Back ${back.cropMode}/${back.lightingMode}/${back.rotation}°`
                 : batchSettings.length > 1 ? `Individual settings · ${batchSettings.length} files`
-                : `${front.cropMode} / ${front.lightingMode} / ${front.rotation}°`;
-            document.getElementById('summary-duplex-row').hidden = !isCardA4Mode() && !isImageA4Mode();
+                : `${front.cropMode} / ${front.lightingMode} / ${(Number(front.rotation) + Number(front.fineRotation)).toFixed(1)}°${document.getElementById('auto-straighten').value === 'on' ? ' / auto-straighten' : ''}`;
+            document.getElementById('summary-duplex-row').hidden = !isCardA4Mode() && !isDocumentA4Mode();
             document.getElementById('summary-duplex').textContent = aadhaarPair.checked
                 ? 'Aadhaar front + back · 1 A4 side'
-                : singleIdCardA4.checked ? 'ID card · single side · A4' : isImageA4Mode() ? 'Image · A4 layout' : 'Single side';
+                : singleIdCardA4.checked ? 'ID card · single side · A4'
+                : isDocumentA4Mode() ? `${isPdf(fileInput.files[0]) ? 'PDF' : 'Image'} · A4 layout` : 'Single side';
             document.getElementById('manual-crop').hidden = front.cropMode !== 'manual' || activeSide !== 'front';
             document.getElementById('manual-light').hidden = front.lightingMode !== 'manual' || activeSide !== 'front';
             document.getElementById('back-manual-crop').hidden = back.cropMode !== 'manual' || activeSide !== 'back';
@@ -2018,7 +2120,7 @@
             updatePreviewGrid();
             updateBackFileRequirement();
             updateSummary();
-            if (isImageA4Mode()) await refreshA4ImagePreview(true);
+            if (isDocumentA4Mode()) await refreshA4ImagePreview(true);
             else if (isCardA4Mode()) refreshA4CardPreviews();
         });
 
@@ -2064,6 +2166,17 @@
 
         document.getElementById('edit-front-button').addEventListener('click', () => openEditor('front'));
         document.getElementById('edit-back-button').addEventListener('click', () => openEditor('back'));
+        document.getElementById('auto-straighten-button').addEventListener('click', () => {
+            const autoStraighten = document.getElementById('auto-straighten');
+            autoStraighten.value = autoStraighten.value === 'on' ? '' : 'on';
+            updateAutoStraightenButton();
+            updateSummary();
+            scheduleA4ImagePreviewRefresh('front');
+            if (isCardA4Mode() && aadhaarPair.checked) {
+                scheduleDocumentPreviewRefresh('back');
+                refreshA4CardPreview('back');
+            }
+        });
         document.getElementById('aadhaar-combined-preview').addEventListener('click', () => {
             updatePreviewGrid();
             document.getElementById('aadhaar-preview-dialog').showModal();
@@ -2071,6 +2184,9 @@
         const aadhaarPreviewDialog = document.getElementById('aadhaar-preview-dialog');
         document.getElementById('aadhaar-preview-close').addEventListener('click', () => aadhaarPreviewDialog.close());
         document.getElementById('aadhaar-preview-done').addEventListener('click', () => aadhaarPreviewDialog.close());
+        document.querySelectorAll('[data-orientation]').forEach((button) => {
+            button.addEventListener('click', () => setA4Orientation(button.dataset.orientation));
+        });
         aadhaarPreviewDialog.addEventListener('click', (event) => {
             if (event.target === aadhaarPreviewDialog) aadhaarPreviewDialog.close();
         });
@@ -2219,7 +2335,7 @@
             updateBackFileRequirement();
             updatePreviewGrid();
             updateSummary();
-            if (isImageA4Mode()) refreshA4ImagePreview(true);
+            if (isDocumentA4Mode()) refreshA4ImagePreview(true);
             else if (isCardA4Mode()) refreshA4CardPreviews();
         });
         document.querySelectorAll('.stepper').forEach((button) => button.addEventListener('click', () => {

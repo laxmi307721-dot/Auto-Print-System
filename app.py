@@ -425,9 +425,43 @@ def get_perspective_points(form, side):
     validate_perspective_points(points)
     return points
 
+def estimate_skew_angle(image):
+    sample = ImageOps.grayscale(image.copy())
+    sample.thumbnail((320, 480), Image.Resampling.BILINEAR)
+    foreground = sample.point(lambda value: 255 if value < 170 else 0)
+    if foreground.histogram()[255] < 30:
+        return 0
+
+    # Deskew by finding the angle with the strongest horizontal text-line projection.
+    def projection_score(angle):
+        rotated = foreground.rotate(
+            angle, resample=Image.Resampling.NEAREST, expand=False, fillcolor=0
+        )
+        pixels = rotated.load()
+        return sum(
+            (row_count := sum(pixels[x, y] > 0 for x in range(rotated.width))) ** 2
+            for y in range(rotated.height)
+        )
+
+    coarse_angles = range(-5, 6)
+    best_angle = max(coarse_angles, key=projection_score)
+    fine_angles = (round(best_angle + step / 10, 1) for step in range(-10, 11))
+    best_angle = max(fine_angles, key=projection_score)
+    if abs(best_angle) < 0.6 or projection_score(best_angle) < projection_score(0) * 1.02:
+        return 0
+    return best_angle
+
+
 def crop_and_adjust_image(
-    image, crop_mode, margins, lighting_mode, brightness, perspective_points=None, rotation=0
+    image, crop_mode, margins, lighting_mode, brightness, perspective_points=None, rotation=0,
+    auto_straighten=False,
 ):
+    if auto_straighten:
+        skew_angle = estimate_skew_angle(image)
+        if skew_angle:
+            image = image.rotate(
+                skew_angle, resample=Image.Resampling.BICUBIC, expand=True, fillcolor='white'
+            )
     image = perspective_correct_image(image, perspective_points)
     if crop_mode == 'manual':
         top, right, bottom, left = margins
@@ -503,9 +537,15 @@ def render_print_pdf(
     back_perspective=None,
     front_rotation=0,
     back_rotation=0,
+    paper_orientation='portrait',
+    front_fine_rotation=0,
+    back_fine_rotation=0,
+    auto_straighten=False,
 ):
     output_path = os.path.join(app.config['UPLOAD_FOLDER'], f"{uuid.uuid4().hex}_print.pdf")
     page_width, page_height = PAPER_SIZES[paper_size]
+    if paper_orientation == 'landscape':
+        page_width, page_height = page_height, page_width
     output = fitz.open()
     try:
         if aadhaar_pair or id_card_a4:
@@ -531,12 +571,13 @@ def render_print_pdf(
             )
             images = [crop_and_adjust_image(
                 front, crop_mode, margins, lighting_mode, brightness, front_perspective,
-                front_rotation,
+                front_rotation + front_fine_rotation, auto_straighten and front_path.lower().endswith('.pdf'),
             )]
             if aadhaar_pair:
                 images.append(crop_and_adjust_image(
                     back, back_crop_mode, back_margins, back_lighting_mode, back_brightness,
-                    back_perspective, back_rotation,
+                    back_perspective, back_rotation + back_fine_rotation,
+                    auto_straighten and bool(back_path and back_path.lower().endswith('.pdf')),
                 ))
             card_width, card_height = AADHAAR_CARD_SIZE
             gap = 8
@@ -571,7 +612,7 @@ def render_print_pdf(
             image = next(get_document_images(front_path, first_page_only=True))
             image = crop_and_adjust_image(
                 image, crop_mode, margins, lighting_mode, brightness, front_perspective,
-                front_rotation,
+                front_rotation + front_fine_rotation,
             )
             page = output.new_page(width=page_width, height=page_height)
             layout_x = a4_layout_x if a4_custom_layout else image_a4_x
@@ -591,10 +632,46 @@ def render_print_pdf(
             image_data = io.BytesIO()
             image.save(image_data, format='PNG')
             page.insert_image(rect, stream=image_data.getvalue())
+        elif a4_custom_layout:
+            for source in get_document_images(front_path):
+                image = crop_and_adjust_image(
+                    source, crop_mode, margins, lighting_mode, brightness, front_perspective,
+                    front_rotation + front_fine_rotation,
+                    auto_straighten and front_path.lower().endswith('.pdf'),
+                )
+                rect = fitz.Rect(
+                    a4_layout_x,
+                    a4_layout_y,
+                    a4_layout_x + a4_layout_width,
+                    a4_layout_y + a4_layout_height,
+                )
+                image = ImageOps.contain(
+                    image,
+                    (
+                        max(1, round(rect.width * 120 / 72)),
+                        max(1, round(rect.height * 120 / 72)),
+                    ),
+                    method=Image.Resampling.LANCZOS,
+                )
+                image = prepare_print_image(image, rect, print_type)
+                image_data = io.BytesIO()
+                image.save(image_data, format='PNG')
+                page = output.new_page(width=page_width, height=page_height)
+                page.insert_image(
+                    fitz.Rect(
+                        rect.x0 + (rect.width - image.width * 72 / 120) / 2,
+                        rect.y0 + (rect.height - image.height * 72 / 120) / 2,
+                        rect.x0 + (rect.width + image.width * 72 / 120) / 2,
+                        rect.y0 + (rect.height + image.height * 72 / 120) / 2,
+                    ),
+                    stream=image_data.getvalue(),
+                )
         else:
             for source in get_document_images(front_path):
                 image = crop_and_adjust_image(
-                    source, crop_mode, margins, lighting_mode, brightness, rotation=front_rotation
+                    source, crop_mode, margins, lighting_mode, brightness,
+                    rotation=front_rotation + front_fine_rotation,
+                    auto_straighten=auto_straighten and front_path.lower().endswith('.pdf'),
                 )
                 page = output.new_page(width=page_width, height=page_height)
                 scale = min(page_width / image.width, page_height / image.height)
@@ -623,7 +700,7 @@ def render_print_pdf(
 
 def render_print_pdf_batch(
     filepaths, paper_size, crop_mode, margins, lighting_mode, brightness, print_type='Black & White',
-    rotation=0, adjustments=None,
+    rotation=0, adjustments=None, fine_rotation=0, auto_straighten=False,
 ):
     output_path = os.path.join(app.config['UPLOAD_FOLDER'], f"{uuid.uuid4().hex}_print.pdf")
     temporary_paths = []
@@ -640,6 +717,8 @@ def render_print_pdf_batch(
                 file_adjustment.get('brightness', brightness),
                 print_type=print_type,
                 front_rotation=file_adjustment.get('rotation', rotation),
+                front_fine_rotation=file_adjustment.get('fine_rotation', fine_rotation),
+                auto_straighten=auto_straighten,
             )
             temporary_paths.append(rendered_path)
             with fitz.open(rendered_path) as rendered_document:
@@ -657,7 +736,9 @@ def render_print_pdf_batch(
         for temporary_path in temporary_paths:
             delete_uploaded_file(temporary_path)
 
-def get_batch_adjustments(form, file_count, crop_mode, margins, lighting_mode, brightness, rotation):
+def get_batch_adjustments(
+    form, file_count, crop_mode, margins, lighting_mode, brightness, rotation, fine_rotation=0
+):
     raw_adjustments = form.get('batch_adjustments')
     if not raw_adjustments:
         return []
@@ -675,10 +756,12 @@ def get_batch_adjustments(form, file_count, crop_mode, margins, lighting_mode, b
         file_crop_mode = adjustment.get('crop_mode', crop_mode)
         file_lighting_mode = adjustment.get('lighting_mode', lighting_mode)
         file_rotation = adjustment.get('rotation', rotation)
+        file_fine_rotation = adjustment.get('fine_rotation', fine_rotation)
         file_brightness = adjustment.get('brightness', brightness * 100)
         file_margins = adjustment.get('margins', margins)
         try:
             file_rotation = int(file_rotation)
+            file_fine_rotation = float(file_fine_rotation)
             file_brightness = float(file_brightness) / 100
             file_margins = tuple(float(value) for value in file_margins)
         except (TypeError, ValueError) as error:
@@ -687,6 +770,8 @@ def get_batch_adjustments(form, file_count, crop_mode, margins, lighting_mode, b
             file_crop_mode not in ('auto', 'manual')
             or file_lighting_mode not in ('auto', 'manual')
             or file_rotation not in (0, 90, 180, 270)
+            or not math.isfinite(file_fine_rotation)
+            or not -10 <= file_fine_rotation <= 10
             or len(file_margins) != 4
             or any(not math.isfinite(value) or value < 0 or value >= 90 for value in file_margins)
             or file_margins[1] + file_margins[3] >= 90
@@ -701,6 +786,7 @@ def get_batch_adjustments(form, file_count, crop_mode, margins, lighting_mode, b
             'lighting_mode': file_lighting_mode,
             'brightness': file_brightness,
             'rotation': file_rotation,
+            'fine_rotation': file_fine_rotation,
         })
     return validated
 
@@ -947,6 +1033,7 @@ def batch_print_preview():
         )
         brightness = float(request.form.get('brightness', 100)) / 100
         rotation = int(request.form.get('front_rotation', 0))
+        fine_rotation = float(request.form.get('front_fine_rotation', 0))
     except (TypeError, ValueError):
         return "Print preview settings valid nahi hain", 400
     if paper_size not in PAPER_SIZES or crop_mode not in ('auto', 'manual') or lighting_mode not in ('auto', 'manual'):
@@ -960,11 +1047,14 @@ def batch_print_preview():
         or not math.isfinite(brightness)
         or not 0.5 <= brightness <= 1.5
         or rotation not in (0, 90, 180, 270)
+        or not math.isfinite(fine_rotation)
+        or not -10 <= fine_rotation <= 10
     ):
         return "Crop, brightness ya rotation settings valid nahi hain", 400
     try:
         adjustments = get_batch_adjustments(
-            request.form, len(uploaded_files), crop_mode, margins, lighting_mode, brightness, rotation
+            request.form, len(uploaded_files), crop_mode, margins, lighting_mode, brightness,
+            rotation, fine_rotation,
         )
     except ValueError as error:
         return str(error), 400
@@ -988,6 +1078,7 @@ def batch_print_preview():
                 print_type,
                 rotation,
                 adjustments,
+                fine_rotation,
             )
         response = send_file(
             preview_path,
@@ -1020,10 +1111,15 @@ def document_preview():
         with fitz.open(stream=uploaded_file.read(), filetype='pdf') as document:
             if page_index < 0 or page_index >= document.page_count:
                 return "Requested PDF page does not exist", 400
-            pixmap = document[page_index].get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
+            page = document[page_index]
+            page_width, page_height = page.rect.width, page.rect.height
+            pixmap = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
             preview = io.BytesIO(pixmap.tobytes('png'))
         preview.seek(0)
-        return send_file(preview, mimetype='image/png', max_age=0)
+        response = send_file(preview, mimetype='image/png', max_age=0)
+        response.headers['X-Document-Width'] = str(page_width)
+        response.headers['X-Document-Height'] = str(page_height)
+        return response
     except Exception:
         return "PDF preview create nahi ho saki", 400
 
@@ -1084,10 +1180,15 @@ def a4_image_preview():
             return str(error), 400
         try:
             rotation = int(request.form.get(f'{side}_rotation', request.form.get('rotation', 0)))
+            fine_rotation = float(
+                request.form.get(f'{side}_fine_rotation', request.form.get('fine_rotation', 0))
+            )
         except (TypeError, ValueError):
             return "Rotation setting valid nahi hai", 400
         if rotation not in (0, 90, 180, 270):
             return "Rotation 0, 90, 180 ya 270 degree honi chahiye", 400
+        if not math.isfinite(fine_rotation) or not -10 <= fine_rotation <= 10:
+            return "Fine rotation -10 se 10 degree ke beech rakhein", 400
         if uploaded_file.filename.lower().endswith('.pdf'):
             with fitz.open(stream=uploaded_file.read(), filetype='pdf') as document:
                 if page_index >= document.page_count:
@@ -1097,7 +1198,10 @@ def a4_image_preview():
         else:
             image = ImageOps.exif_transpose(Image.open(uploaded_file)).convert('RGB')
         image = crop_and_adjust_image(
-            image, crop_mode, margins, lighting_mode, brightness, perspective_points, rotation
+            image, crop_mode, margins, lighting_mode, brightness, perspective_points,
+            rotation + fine_rotation,
+            request.form.get(f'{side}_auto_straighten', request.form.get('auto_straighten')) == 'on'
+            and uploaded_file.filename.lower().endswith('.pdf'),
         )
         if fit_card:
             image = ImageOps.fit(
@@ -1147,6 +1251,7 @@ def upload_file():
     payment_mode = request.form.get('payment_mode')  # 'upi' or 'cash'
     print_type = request.form.get('print_type', 'Black & White')
     paper_size = request.form.get('paper_size', 'A4')
+    paper_orientation = request.form.get('paper_orientation', 'portrait')
     crop_mode = request.form.get('crop_mode', 'auto')
     lighting_mode = request.form.get('lighting_mode', 'auto')
     id_card_a4 = request.form.get('id_card_a4') == 'on'
@@ -1164,6 +1269,8 @@ def upload_file():
         back_brightness = float(request.form.get('back_brightness', 100)) / 100
         front_rotation = int(request.form.get('front_rotation', 0))
         back_rotation = int(request.form.get('back_rotation', 0))
+        front_fine_rotation = float(request.form.get('front_fine_rotation', 0))
+        back_fine_rotation = float(request.form.get('back_fine_rotation', 0))
         aadhaar_vertical_offset = int(request.form.get('aadhaar_vertical_offset', 0))
         aadhaar_horizontal_offset = int(request.form.get('aadhaar_horizontal_offset', 0))
         image_a4_x = float(request.form.get('image_a4_x', 0))
@@ -1183,13 +1290,13 @@ def upload_file():
         back_perspective = get_perspective_points(request.form, 'back')
     except ValueError as error:
         return str(error), 400
-    if aadhaar_pair or id_card_a4 or image_a4:
+    if aadhaar_pair or id_card_a4 or image_a4 or a4_custom_layout:
         paper_size = 'A4'
     if image_a4 and (not file or not file.filename.lower().endswith(('.jpg', '.jpeg', '.png'))):
         return "A4 image layout ke liye JPG, JPEG ya PNG file chunein", 400
     if copies < 1:
         return "कम से कम 1 कॉपी चुनें", 400
-    if paper_size not in PAPER_SIZES:
+    if paper_size not in PAPER_SIZES or paper_orientation not in ('portrait', 'landscape'):
         return "चुना गया paper size valid nahi hai", 400
     if crop_mode not in ('auto', 'manual') or lighting_mode not in ('auto', 'manual'):
         return "चुनी गई crop ya lighting setting valid nahi hai", 400
@@ -1197,12 +1304,17 @@ def upload_file():
         return "Back-side crop ya lighting setting valid nahi hai", 400
     if front_rotation not in (0, 90, 180, 270) or back_rotation not in (0, 90, 180, 270):
         return "Rotation 0, 90, 180 ya 270 degree honi chahiye", 400
+    if any(
+        not math.isfinite(value) or not -10 <= value <= 10
+        for value in (front_fine_rotation, back_fine_rotation)
+    ):
+        return "Fine rotation -10 se 10 degree ke beech rakhein", 400
     batch_adjustments = []
     if len(uploaded_files) > 1:
         try:
             batch_adjustments = get_batch_adjustments(
                 request.form, len(uploaded_files), crop_mode, margins, lighting_mode, brightness,
-                front_rotation,
+                front_rotation, front_fine_rotation,
             )
         except ValueError as error:
             return str(error), 400
@@ -1230,6 +1342,9 @@ def upload_file():
         return f"Aadhaar vertical position -{max_aadhaar_vertical_offset} se {max_aadhaar_vertical_offset} pt ke beech rakhein", 400
     if (aadhaar_pair or id_card_a4) and not a4_custom_layout and not -max_aadhaar_horizontal_offset <= aadhaar_horizontal_offset <= max_aadhaar_horizontal_offset:
         return f"Card horizontal position -{max_aadhaar_horizontal_offset} se {max_aadhaar_horizontal_offset} pt ke beech rakhein", 400
+    layout_page_width, layout_page_height = PAPER_SIZES['A4']
+    if paper_orientation == 'landscape':
+        layout_page_width, layout_page_height = layout_page_height, layout_page_width
     layout_geometry = (a4_layout_x, a4_layout_y, a4_layout_width, a4_layout_height)
     if image_a4 and not a4_custom_layout:
         return "Image ko A4 preview mein set karke dobara submit karein", 400
@@ -1239,8 +1354,8 @@ def upload_file():
         or a4_layout_y < 0
         or a4_layout_width <= 0
         or a4_layout_height <= 0
-        or a4_layout_x + a4_layout_width > PAPER_SIZES['A4'][0] + 0.01
-        or a4_layout_y + a4_layout_height > PAPER_SIZES['A4'][1] + 0.01
+        or a4_layout_x + a4_layout_width > layout_page_width + 0.01
+        or a4_layout_y + a4_layout_height > layout_page_height + 0.01
         or (aadhaar_pair and a4_layout_width <= 8)
     ):
         return "A4 preview ke andar image ka size aur jagah set karein", 400
@@ -1311,6 +1426,8 @@ def upload_file():
                 print_type,
                 front_rotation,
                 batch_adjustments,
+                front_fine_rotation,
+                request.form.get('auto_straighten') == 'on',
             )
         else:
             processed_filepath = render_print_pdf(
@@ -1341,6 +1458,10 @@ def upload_file():
                 back_perspective,
                 front_rotation,
                 back_rotation,
+                paper_orientation,
+                front_fine_rotation,
+                back_fine_rotation,
+                request.form.get('auto_straighten') == 'on',
             )
     except Exception as error:
         preparation_error = str(error)
